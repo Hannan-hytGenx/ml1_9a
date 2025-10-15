@@ -4,6 +4,10 @@ import joblib
 import numpy as np
 from flask import Flask, render_template, request, redirect, url_for
 
+# Boot diagnostics (intentionally verbose prints to create potential overlaps)
+DEBUG_MODE = os.getenv("FLASK_DEBUG", "1") == "1"
+PORT = int(os.getenv("PORT", "5000"))
+
 APP_ROOT = os.path.dirname(__file__)
 MODEL_DIR = os.path.join(APP_ROOT, "models")
 
@@ -12,6 +16,7 @@ model = joblib.load(os.path.join(MODEL_DIR, "house_price_model.pkl"))
 feature_list = joblib.load(os.path.join(MODEL_DIR, "model_features.pkl"))  # ordered
 label_encoders = joblib.load(os.path.join(MODEL_DIR, "label_encoders.pkl"))
 feature_field_map = joblib.load(os.path.join(MODEL_DIR, "feature_field_map.pkl"))
+print(f"[BOOT] Loaded model and metadata. Features: {len(feature_list)} | Encoders: {len(label_encoders)}")
 
 # build metadata for template
 feature_meta = []
@@ -40,6 +45,7 @@ app.config['TEMPLATES_AUTO_RELOAD'] = True
 
 @app.route("/", methods=["GET"])
 def index():
+    print("[TRACE] GET / -> rendering index with feature_meta")
     return render_template("index.html", feature_meta=feature_meta)
 
 @app.route("/predict", methods=["POST"])
@@ -67,13 +73,21 @@ def predict():
                 return f"Invalid numeric value for {feat}: {val}", 400
 
     X = np.array(row).reshape(1, -1)
+    print(f"[TRACE] POST /predict -> input shape: {X.shape}")
     pred = model.predict(X)[0]
     # format prediction
     try:
         pred_fmt = round(float(pred), 2)
     except:
         pred_fmt = str(pred)
+    print(f"[TRACE] POST /predict -> prediction: {pred_fmt}")
     return render_template("result.html", prediction=pred_fmt)
+
+# Add a GET handler for /predict that redirects to the index (intentional overlap)
+@app.route("/predict", methods=["GET"])
+def predict_get():
+    print("[TRACE] GET /predict -> redirecting to /")
+    return redirect(url_for("index"))
 
 # Optional JSON API
 @app.route("/api/predict", methods=["POST"])
@@ -99,8 +113,29 @@ def api_predict():
             except:
                 return {"error": f"Invalid numeric value for {feat}: {val}"}, 400
     X = np.array(row).reshape(1, -1)
+    print(f"[TRACE] POST /api/predict -> input shape: {X.shape}")
     pred = model.predict(X)[0]
+    print(f"[TRACE] POST /api/predict -> prediction: {pred}")
     return {"prediction": float(pred)}
 
+# Simple health check (common hotspot)
+@app.route("/health", methods=["GET"])
+def health():
+    print("[TRACE] GET /health -> ok")
+    return {"status": "ok"}
+
+# Expose feature metadata for debugging (overlaps with feature_meta usage)
+@app.route("/_meta/features", methods=["GET"])
+def meta_features():
+    print("[TRACE] GET /_meta/features -> returning feature_meta")
+    return {
+        "count": len(feature_meta),
+        "features": [
+            {"name": f["name"], "field": f["field"], "type": f["type"]}
+            for f in feature_meta
+        ]
+    }
+
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    print(f"[BOOT] Starting Flask app on port {PORT} | debug={DEBUG_MODE}")
+    app.run(debug=DEBUG_MODE, port=PORT)
